@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -456,7 +457,11 @@ namespace PnP.Core.Services
             // Combine the default properties to load with optional additional properties
             var (siteProps, webProps) = GetDefaultPropertiesToLoad(options);
 
-            if (options != null && options.SiteUriCasingIsCorrect)
+            if (options != null && options.InitializeViaGraph)
+            {
+                await InitializeContextViaGraphAsync(context, siteProps, webProps).ConfigureAwait(false);
+            }
+            else if (options != null && options.SiteUriCasingIsCorrect)
             {
                 var initializationBatch = context.NewBatch();
                 await context.Web.LoadBatchAsync(initializationBatch, webProps.ToArray()).ConfigureAwait(false);
@@ -509,6 +514,79 @@ namespace PnP.Core.Services
                 }
             }
 
+        }
+
+
+        /// <summary>
+        /// Initializes a context using Microsoft Graph only, for applications that hold no SharePoint permissions.
+        /// </summary>
+        private static async Task InitializeContextViaGraphAsync(PnPContext context,
+            IEnumerable<Expression<Func<ISite, object>>> siteProps,
+            IEnumerable<Expression<Func<IWeb, object>>> webProps)
+        {
+            // Both IWeb and ISite are already mapped to sites/{hostname}:{serverrelativepath}, and Web.Id and
+            // Site.Id are already mapped to sharepointIds. One Graph call therefore covers the identifiers and
+            // the URL, which is everything the context needs to address Graph for every subsequent request.
+            string serverRelativePath = context.Uri.AbsolutePath.TrimEnd('/');
+            var api = new ApiCall($"sites/{context.Uri.DnsSafeHost}:{serverRelativePath}?$select=webUrl,displayName,sharepointIds", ApiType.Graph)
+            {
+                // Interactive for the same reason the SharePoint REST path is: it is the call that establishes the
+                // correctly cased URL, and that has to be settled before anything is batched.
+                Interactive = true
+            };
+
+            var response = await (context.Web as Web).RawRequestAsync(api, HttpMethod.Get).ConfigureAwait(false);
+
+            using (var document = JsonDocument.Parse(response.Json))
+            {
+                var root = document.RootElement;
+
+                if (!root.TryGetProperty("sharepointIds", out var sharePointIds))
+                {
+                    throw new ClientException(ErrorType.GraphServiceError,
+                        "The sharepointIds property was not returned, so the site and web identifiers cannot be established.");
+                }
+
+                context.Web.SetSystemProperty(p => p.Id, sharePointIds.GetProperty("webId").GetGuid());
+                context.Site.SetSystemProperty(p => p.Id, sharePointIds.GetProperty("siteId").GetGuid());
+                context.Web.SetSystemProperty(p => p.Url, new Uri(root.GetProperty("webUrl").GetString()));
+
+                if (root.TryGetProperty("displayName", out var displayName))
+                {
+                    context.Web.SetSystemProperty(p => p.Title, displayName.GetString());
+                }
+            }
+
+            (context.Web as Web).Requested = true;
+            (context.Site as Site).Requested = true;
+
+            // Graph returns the URL using the correct casing, which is what the SharePoint REST path uses its
+            // first interactive call to discover.
+            context.Uri = context.Web.Url;
+
+            // Anything the caller asked for beyond the defaults is loaded through the regular path, which picks
+            // Graph per property where a mapping exists and SharePoint REST where one does not.
+            var extraWebProps = webProps.Where(p => !IsDefaultWebProperty(p)).ToArray();
+            if (extraWebProps.Length > 0)
+            {
+                await context.Web.LoadAsync(extraWebProps).ConfigureAwait(false);
+            }
+
+            var extraSiteProps = siteProps.Where(p => !IsDefaultSiteProperty(p)).ToArray();
+            if (extraSiteProps.Length > 0)
+            {
+                await context.Site.LoadAsync(extraSiteProps).ConfigureAwait(false);
+            }
+        }
+
+        private static bool IsDefaultWebProperty(Expression<Func<IWeb, object>> property)
+        {
+            return defaultWebProps.Any(p => p.ToString() == property.ToString());
+        }
+
+        private static bool IsDefaultSiteProperty(Expression<Func<ISite, object>> property)
+        {
+            return defaultSiteProps.Any(p => p.ToString() == property.ToString());
         }
 
         internal static async Task CopyContextInitializationAsync(PnPContext source, PnPContext target)
