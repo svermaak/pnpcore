@@ -23,13 +23,13 @@ namespace PnP.Core.Model.SharePoint
     /// List class, write your custom code here
     /// </summary>
     [SharePointType("SP.List", Uri = "_api/Web/Lists(guid'{Id}')", Update = "_api/web/lists/getbyid(guid'{Id}')", LinqGet = "_api/web/lists")]
-    //[GraphType(Get = "sites/{Parent.GraphId}/lists/{GraphId}", LinqGet = "sites/{Parent.GraphId}/lists")]
+    [GraphType(Get = "sites/{Parent.GraphId}/lists/{GraphId}", LinqGet = "sites/{Parent.GraphId}/lists")]
     internal sealed class List : BaseDataModel<IList>, IList
     {
         // List of fields that loaded when the Lists collection is requested. This approach is needed as 
         // Graph requires the "system" field to be loaded as trigger to return all lists 
         internal const string SystemFacet = "system";
-        //internal const string DefaultGraphFieldsToLoad = "system,createdDateTime,description,eTag,id,lastModifiedDateTime,name,webUrl,displayName,createdBy,lastModifiedBy,parentReference,list";
+        internal const string DefaultGraphFieldsToLoad = "system,createdDateTime,description,eTag,id,lastModifiedDateTime,name,webUrl,displayName,createdBy,lastModifiedBy,parentReference,list";
         internal static readonly Expression<Func<IList, object>>[] LoadFieldsExpression = { p => p.Fields.QueryProperties(p => p.InternalName, p => p.FieldTypeKind, p => p.TypeAsString, p => p.Title) };
 
         #region Construction
@@ -94,10 +94,10 @@ namespace PnP.Core.Model.SharePoint
         #region Properties
         public Guid Id { get => GetValue<Guid>(); set => SetValue(value); }
 
-        //[GraphProperty("displayName")]
+        [GraphProperty("displayName")]
         public string Title { get => GetValue<string>(); set => SetValue(value); }
 
-        //[GraphProperty("description")]
+        [GraphProperty("description")]
         public string Description { get => GetValue<string>(); set => SetValue(value); }
 
         [SharePointProperty("DocumentTemplateUrl")]
@@ -187,7 +187,7 @@ namespace PnP.Core.Model.SharePoint
         public string ValidationMessage { get => GetValue<string>(); set => SetValue(value); }
 
         // Internal property, not visible to the library users
-        //[GraphProperty("name", UseCustomMapping = false)]
+        [GraphProperty("name", UseCustomMapping = false)]
         public string NameToConstructEntityType { get => GetValue<string>(); set => SetValue(value); }
 
         public string ListItemEntityTypeFullName { get => GetValue<string>(); set => SetValue(value); }
